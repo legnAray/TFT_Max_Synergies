@@ -12,6 +12,8 @@
 //   banTraits  硬屏蔽羁绊(不许激活): 法师,护卫
 //   pins       固定羁绊至少N档: 月蚀骑士=3,宿敌（省略=1档）
 //   exalted    本局尊者棋子(S11 画之灵): 名1,名2 —— 被选中棋子获得尊者羁绊计数
+//   ensemble   本局合奏棋子(S19): 名1,名2 —— 娑娜自带合奏
+//   guest      娑娜客串乐队(S19): 羁绊名称或 key，省略由求解器选择
 
 const http = require('http');
 const fs = require('fs');
@@ -178,6 +180,12 @@ async function handleApi(res, url) {
       if (e instanceof BadRequest) return sendJson(res, 400, { error: e.message });
       throw e;
     }
+    const guestParam = url.searchParams.get('guest');
+    if (guestParam) {
+      const guest = resolveTrait(data, guestParam);
+      if (!data.producer?.traits.includes(guest?.key)) return sendJson(res, 400, { error: `娑娜无法客串该乐队: ${guestParam}` });
+      opts.guest = guest.key;
+    }
 
     const lockedKeys = [];
     const unitsParam = url.searchParams.get('units');
@@ -186,6 +194,7 @@ async function handleApi(res, url) {
         const hit = resolveUnit(data, q);
         if (!hit) return sendJson(res, 400, { error: `棋子不存在: ${q}` });
         if (opts.banUnits.includes(hit.key)) return sendJson(res, 400, { error: `棋子不能既必带又屏蔽: ${hit.name}` });
+        if (level < hit.minLevel) return sendJson(res, 400, { error: `${hit.name} 最早在 ${hit.minLevel} 级解锁` });
         if (!lockedKeys.includes(hit.key)) lockedKeys.push(hit.key);
       }
     }
@@ -208,7 +217,18 @@ async function handleApi(res, url) {
         return sendJson(res, 400, { error: `尊者最多选 ${data.exalted.maxPicks} 个，给了 ${exaltedKeys.length} 个` });
       }
     }
-    const solveData = exaltedKeys.length ? grantTrait(data, data.exalted.trait, exaltedKeys) : data;
+    const ensembleKeys = new Set();
+    const ensembleParam = url.searchParams.get('ensemble');
+    if (ensembleParam) {
+      if (!data.ensemble) return sendJson(res, 400, { error: `S${set} 没有合奏机制` });
+      for (const q of ensembleParam.split(',').map(s => s.trim()).filter(Boolean)) {
+        const unit = resolveUnit(data, q);
+        if (!unit) return sendJson(res, 400, { error: `棋子不存在: ${q}` });
+        if (unit.key !== data.ensemble.fixedMember) ensembleKeys.add(unit.key);
+      }
+    }
+    let solveData = exaltedKeys.length ? grantTrait(data, data.exalted.trait, exaltedKeys) : data;
+    if (ensembleKeys.size) solveData = grantTrait(solveData, data.ensemble.trait, ensembleKeys);
 
     const byKey = new Map(solveData.champions.map(c => [c.key, c]));
     const traitByKey = new Map(solveData.traits.map(t => [t.key, t]));
@@ -230,6 +250,7 @@ async function handleApi(res, url) {
           banTraits: opts.banTraits.map(k => ({ key: k, name: traitByKey.get(k)?.name || k })),
           ban5cost: !!opts.ban5cost,
           exalted: exaltedKeys.map(k => ({ key: k, name: byKey.get(k)?.name || k })),
+          ...(data.ensemble && { ensemble: [...ensembleKeys].map(k => ({ key: k, name: byKey.get(k).name })) }),
           noInherent: !!opts.noInherent,
         },
         locked: lockedKeys.map(k => champInfo(byKey.get(k), true)),
@@ -240,6 +261,7 @@ async function handleApi(res, url) {
           ms: Date.now() - t0,
           unitKeys: r.unitKeys,
           units: r.unitKeys.map(k => champInfo(byKey.get(k), lockedSet.has(k))),
+          ...(r.guest && { guest: { key: r.guest, name: traitByKey.get(r.guest).name } }),
           breakdown: r.breakdown,
         })),
       };

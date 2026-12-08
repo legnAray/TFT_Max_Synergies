@@ -7,13 +7,16 @@ const path = require('path');
 const rawArgs = process.argv.slice(2);
 const patchIdx = rawArgs.indexOf('--patch');
 const patch = patchIdx >= 0 ? rawArgs[patchIdx + 1] : null; // 如 '14.14'，注意不带结尾的 .1
-const args = rawArgs.filter((a, i) => a !== '--refresh' && a !== '--patch' && i !== patchIdx + 1);
+const args = rawArgs.filter((a, i) => a !== '--refresh' && (patchIdx < 0 || (i !== patchIdx && i !== patchIdx + 1)));
 const setNumber = Number(args[0] || 18);
-const rawName = patch ? `cd_tft_zh_cn_${patch}.json` : 'cd_tft_zh_cn.json';
+const rulesFile = path.join(__dirname, '..', 'sets', `s${setNumber}.rules.js`);
+const rules = fs.existsSync(rulesFile) ? require(rulesFile) : {};
+const rawName = rules.dataTftUrl ? `datatft_jcc_s${setNumber}.json`
+  : patch ? `cd_tft_zh_cn_${patch}.json` : 'cd_tft_zh_cn.json';
 const rawFile = path.join(__dirname, '..', 'raw', rawName);
 
 async function download() {
-  const url = `https://raw.communitydragon.org/${patch || 'latest'}/cdragon/tft/zh_cn.json`;
+  const url = rules.dataTftUrl || `https://raw.communitydragon.org/${patch || 'latest'}/cdragon/tft/zh_cn.json`;
   process.stderr.write(`下载 ${url} ...\n`);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`下载失败: HTTP ${res.status}`);
@@ -23,9 +26,37 @@ async function download() {
   process.stderr.write(`已保存 ${rawFile} (${(buf.length / 1e6).toFixed(1)}MB)\n`);
 }
 
+// 将金铲铲图鉴转换成下方通用提取流程使用的棋子与羁绊结构。
+function normalizeDataTft(raw) {
+  const heroes = raw[`heros${setNumber}`];
+  const races = raw[`races${setNumber}`];
+  const jobs = raw[`jobs${setNumber}`];
+  if (![heroes, races, jobs].every(Array.isArray)) throw new Error(`DataTFT 图鉴缺少 S${setNumber} 数据`);
+  const champions = heroes.map(c => ({
+    apiName: c.key, name: rules.unitNames?.[c.key] || c.displayName,
+    cost: c.price, traits: [...c.races, ...c.jobs],
+    // DataTFT 的 default 图片用该赛季弈子的皮肤头像。
+    portrait: `https://static.datatft.com/images/heros/default/${c.chessId}.jpg`,
+  }));
+  const traits = [...races, ...jobs].map(t => ({
+    apiName: t.key, name: t.name,
+    // A/B 面可能共用断点，棱彩任务档位也有独立解锁条件。
+    effects: [...new Set(t.level.filter(l => l.levelStyle !== 4).map(l => l.level))]
+      .map(minUnits => ({ minUnits })),
+  }));
+  const producer = heroes.find(c => c.key === rules.producer);
+  if (!producer) throw new Error('DataTFT 图鉴缺少娑娜');
+  const guestTraits = races.filter(t => t.heros.includes(producer.chessId) && !producer.races.includes(t.name));
+  if (guestTraits.length === 0) throw new Error('DataTFT 图鉴缺少娑娜可客串的乐队');
+  const set = { number: setNumber, mutator: `TFTSet${setNumber}`, champions, traits };
+  return { setData: [set], sets: { [setNumber]: set }, guestTraits: guestTraits.map(t => t.key) };
+}
+
 async function main() {
+  if (rules.dataTftUrl && patch) throw new Error(`S${setNumber} 使用固定的金铲铲图鉴快照，请省略 --patch`);
   if (!fs.existsSync(rawFile) || process.argv.includes('--refresh')) await download();
-  const raw = JSON.parse(fs.readFileSync(rawFile, 'utf8'));
+  const snapshot = JSON.parse(fs.readFileSync(rawFile, 'utf8'));
+  const raw = rules.dataTftUrl ? normalizeDataTft(snapshot) : snapshot;
 
 const entries = raw.setData.filter(s => Number(s.number) === setNumber);
 if (entries.length === 0) throw new Error(`找不到 setData number=${setNumber}`);
@@ -50,11 +81,6 @@ for (const t of set.traits) {
   };
 }
 
-// 赛季特殊规则：sets/s{N}.rules.js 存在才加载（字段含义见该文件注释），没有就按无特殊规则处理
-// 常规棋子零声明走默认规则；特殊棋子在 specialUnits 里逐个声明，下面在棋子表建好后统一解释
-const rulesFile = path.join(__dirname, '..', 'sets', `s${setNumber}.rules.js`);
-const rules = fs.existsSync(rulesFile) ? require(rulesFile) : {};
-
 // ---- 棋子表 ----
 // setData 里棋子的 traits 为空，真正的羁绊映射在顶层 sets['<编号>'] 里（存的是中文名），两边按 apiName 对齐
 const byNameTrait = {}; // 中文羁绊名 -> apiName
@@ -77,7 +103,10 @@ for (const c of set.champions) {
     dropped.push(`${c.name}(${c.apiName}) 羁绊缺失: ${traitNames.filter(n => !byNameTrait[n]).join(',')}`);
     continue;
   }
-  champions.push({ key: c.apiName, name: c.name, cost: c.cost, traits: keys });
+  const champion = { key: c.apiName, name: c.name, cost: c.cost, traits: keys };
+  if (rules.unitAliases?.[c.apiName]) champion.aliases = rules.unitAliases[c.apiName];
+  if (c.portrait) champion.portrait = c.portrait;
+  champions.push(champion);
 }
 
 // ---- 解释特殊棋子规则（sets/s{N}.rules.js 的 specialUnits）----
@@ -99,6 +128,7 @@ for (const sp of rules.specialUnits || []) {
   if (us.length === 0 && !sp.note) continue;
   if (sp.exclusive && us.length > 1) groups.push({ name: sp.name, units: us.map(c => c.key) });
   if (sp.slots && sp.slots !== 1) us.forEach(c => { c.slots = sp.slots; });
+  if (sp.minLevel) us.forEach(c => { c.minLevel = sp.minLevel; });
   if (sp.traitWeights) {
     for (const [tName, w] of Object.entries(sp.traitWeights)) {
       const tKey = byNameTrait[tName];
@@ -217,13 +247,17 @@ for (const t of Object.values(traits)) {
 const out = {
   set: setNumber,
   name: rules.setName || null, // 赛季显示名（CD 的 set.name 是内部代号如 "Set10"，故取人工维护的 rules.setName）
-  source: `raw/${rawName} (CommunityDragon${patch ? ' ' + patch : ' latest'})`,
+  source: rules.dataTftUrl || `raw/${rawName} (CommunityDragon${patch ? ' ' + patch : ' latest'})`,
   rules: { notes: specialNotes },
   exalted, // 尊者机制声明（S11 画之灵）：{ trait, name, maxPicks }，无则 null
   groups,
   champions,
   traits: Object.values(traits),
 };
+if (rules.ensemble) out.ensemble = rules.ensemble;
+if (rules.producer) out.producer = { unit: rules.producer, traits: raw.guestTraits };
+if (rules.preset) out.preset = rules.preset;
+if (rules.defaultBanUnits) out.defaultBanUnits = rules.defaultBanUnits;
 fs.mkdirSync(path.join(__dirname, '..', 'data'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, '..', 'data', `s${setNumber}.json`), JSON.stringify(out, null, 2));
 

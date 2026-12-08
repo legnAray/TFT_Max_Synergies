@@ -18,10 +18,28 @@
         <label>赛季</label>
         <select id="setSelect" class="control" title="赛季数据来自 data/ 目录，跑过 extract.js 的新赛季会自动出现"></select>
       </div>
+      <div class="field" id="presetField" hidden>
+        <label>阵容预设</label>
+        <button class="chip" id="presetChip" type="button"></button>
+      </div>
       <div class="field" id="mechanicsField">
         <label>特殊机制</label>
         <div class="chips" id="mechanicsBox"></div>
       </div>
+    </div>
+    <section class="field ensemble-field" id="ensembleField" aria-labelledby="ensembleLabel" hidden>
+      <div class="ensemble-heading">
+        <h2 id="ensembleLabel">本局合奏<span class="hint" id="ensembleCount" aria-live="polite"></span></h2>
+        <span class="ensemble-caption">娑娜自动计入</span>
+        <button class="ensemble-clear" id="ensembleClear" type="button" hidden>清空已选</button>
+      </div>
+      <div class="chips ensemble-selected" id="ensembleSelected" aria-label="已选合奏弈子" hidden></div>
+      <div class="chips ensemble-costs" id="ensembleCosts" role="group" aria-label="按费用筛选"></div>
+      <div class="ensemble-cards" id="ensembleCards" role="group" aria-label="合奏弈子"></div>
+    </section>
+    <div class="field" id="guestField" hidden>
+      <label for="guestSelect">娑娜客串乐队</label>
+      <select id="guestSelect" class="control"></select>
     </div>
     <div class="field">
       <label>人口档位（可多选，人口越高求解越慢）</label>
@@ -88,7 +106,7 @@
   </section>
   <section id="results"></section>
 </main>
-<footer>数据 CommunityDragon · 求解 glpk.js（GLPK WASM）· 与 CLI 同一求解核心</footer>
+<footer>数据 CommunityDragon / DataTFT 金铲铲图鉴 · 求解 glpk.js（GLPK WASM）</footer>
 <script src="app.js"></script>
 </body>
 </html>

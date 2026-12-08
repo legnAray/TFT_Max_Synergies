@@ -10,7 +10,8 @@ GLPK): results are provably optimal, not heuristic. Same idea as
 
 ![Web UI](figs/fig1.png)
 
-Current data: **Set 18 "Enchanted Wilds / 魔法荒野"** (source:
+Current data includes **Set 19 "Prismatic Tour / 棱彩音乐盛典"** (DataTFT's Golden Spatula roster),
+**Set 18 "Enchanted Wilds / 魔法荒野"** (source:
 [CommunityDragon](https://raw.communitydragon.org/latest/cdragon/tft/zh_cn.json), zh_CN locale
 names), plus the historical **Set 11 "画之灵 / Inkborn Fables"** (CN-mobile's S11, extracted from
 the patch-14.14 snapshot — see *Updating data*).
